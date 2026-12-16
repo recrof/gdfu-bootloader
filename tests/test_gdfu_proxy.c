@@ -9,7 +9,7 @@
 #include "gdfu_radio_hal.h"
 
 // ---- fake radio -------------------------------------------------------------
-static uint8_t s_profile = 1, s_power = 10;
+static uint8_t s_profile = 2, s_power = 22;
 static int s_configure_rc = 0;
 static int s_configure_calls = 0;
 static bool s_tx_active, s_rx_active, s_tx_done;
@@ -163,7 +163,7 @@ static uint64_t bring_up_streaming(uint32_t total_bytes)
   inject(GDFU_PKT_ACK, 0xAABBCCDDu, sid, f.sequence, 0, NULL, 0);
 
   f = last_tx();
-  assert(f.type == GDFU_PKT_SET_TX_POWER && f.length == 1 && f.payload[0] == 10);
+  assert(f.type == GDFU_PKT_SET_TX_POWER && f.length == 1 && f.payload[0] == 22);
   finish_tx();
   inject(GDFU_PKT_ACK, 0xAABBCCDDu, sid, f.sequence, 0, NULL, 0);
   assert(status_byte() == GDFU_PROXY_STATUS_STREAMING);
@@ -196,11 +196,11 @@ static void test_reads_match_contract(void)
 
   uint8_t cfg[18];
   assert(gdfu_proxy_read(GDFU_CHAR_RADIO_CONFIG, cfg, sizeof(cfg)) == 18);
-  assert(cfg[0] == 1 && be32(&cfg[1]) == 433175000u && cfg[5] == 10);
+  assert(cfg[0] == 2 && be32(&cfg[1]) == 864100000u && cfg[5] == 22);
   assert(be32(&cfg[6]) == 80000u && be32(&cfg[10]) == 28000u && be32(&cfg[14]) == 187200u);
 
   uint8_t pw;
-  assert(gdfu_proxy_read(GDFU_CHAR_TX_POWER, &pw, 1) == 1 && pw == 10);
+  assert(gdfu_proxy_read(GDFU_CHAR_TX_POWER, &pw, 1) == 1 && pw == 22);
 
   uint8_t disc[GDFU_PROXY_DISCOVERY_MAX_LEN];
   assert(gdfu_proxy_read(GDFU_CHAR_DISCOVERY, disc, sizeof(disc)) == 1 && disc[0] == 0);
@@ -218,7 +218,7 @@ static void test_discovery_entries_and_ttl(void)
   uint8_t disc[GDFU_PROXY_DISCOVERY_MAX_LEN];
   size_t n = gdfu_proxy_read(GDFU_CHAR_DISCOVERY, disc, sizeof(disc));
   assert(n == 1 + 9 && disc[0] == 1);
-  assert(be32(&disc[1]) == 0x01020304u && disc[5] == 1 && (int8_t) disc[6] == -70);
+  assert(be32(&disc[1]) == 0x01020304u && disc[5] == 2 && (int8_t) disc[6] == -70);
   assert(((disc[7] << 8) | disc[8]) == 15); // ttl_s
   assert(disc[9] == 1);                     // board trailer
   assert(s_rx_active);                      // back to listening after a beacon
@@ -265,15 +265,15 @@ static void test_rejected_inputs_change_nothing(void)
   assert(last_error() == 2 && s_configure_calls == calls);
   uint8_t pw;
   gdfu_proxy_read(GDFU_CHAR_TX_POWER, &pw, 1);
-  assert(pw == 10);
+  assert(pw == 22);
 
   // Valid profile write reconfigures; bandwidth/frequency follow.
-  uint8_t p2[1] = { 2 };
-  gdfu_proxy_write(GDFU_CHAR_RADIO_CONFIG, p2, 1);
-  assert(s_configure_calls == calls + 1 && s_profile == 2);
+  uint8_t p3[1] = { 3 };
+  gdfu_proxy_write(GDFU_CHAR_RADIO_CONFIG, p3, 1);
+  assert(s_configure_calls == calls + 1 && s_profile == 3);
   uint8_t cfg[18];
   gdfu_proxy_read(GDFU_CHAR_RADIO_CONFIG, cfg, sizeof(cfg));
-  assert(cfg[0] == 2 && be32(&cfg[1]) == 864100000u);
+  assert(cfg[0] == 3 && be32(&cfg[1]) == 915000000u);
   assert(s_rx_active); // listening resumed on the new profile
 
   // HAL failure on a power write rolls back and reports radio error 13.
@@ -283,7 +283,7 @@ static void test_rejected_inputs_change_nothing(void)
   gdfu_proxy_write(GDFU_CHAR_TX_POWER, &p20, 1);
   assert(last_error() == 13);
   gdfu_proxy_read(GDFU_CHAR_TX_POWER, &pw, 1);
-  assert(pw == 10);
+  assert(pw == 22);
   s_configure_rc = 0;
 }
 
@@ -471,13 +471,13 @@ static void test_config_write_during_session_is_busy(void)
   reset_all();
   bring_up_streaming(0);
   int calls = s_configure_calls;
-  uint8_t p2 = 2;
-  gdfu_proxy_write(GDFU_CHAR_RADIO_CONFIG, &p2, 1);
-  assert(s_configure_calls == calls && s_profile == 1);
+  uint8_t p3 = 3;
+  gdfu_proxy_write(GDFU_CHAR_RADIO_CONFIG, &p3, 1);
+  assert(s_configure_calls == calls && s_profile == 2);
   assert(status_byte() == GDFU_PROXY_STATUS_BUSY);
   uint8_t pw = 12;
   gdfu_proxy_write(GDFU_CHAR_TX_POWER, &pw, 1);
-  assert(s_configure_calls == calls && s_power == 10);
+  assert(s_configure_calls == calls && s_power == 22);
 }
 
 static void test_status_reports_flashing_and_rf_busy(void)

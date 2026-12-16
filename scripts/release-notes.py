@@ -7,12 +7,12 @@ import re
 
 
 def release_notes(changelog, version, prerelease=False):
-    release = r"[0-9]{4}\.[0-9]+\.[0-9]+(?:-rc[0-9]+)?"
+    release = r"[0-9]{4}\.[0-9]+\.[0-9]+(?:-rc[0-9]+)?(?:-[0-9]+dBm)?"
     pattern = release + r"-[0-9a-f]{7,40}" if prerelease else release
     if not re.fullmatch(pattern, version):
         raise ValueError(f"Invalid version tag: {version}")
 
-    section = "unreleased" if prerelease else version
+    section = "unreleased" if prerelease else version.casefold()
     matches = []
     for entry in re.split(r"(?m)^##[ \t]+", changelog)[1:]:
         heading, _, body = entry.partition("\n")

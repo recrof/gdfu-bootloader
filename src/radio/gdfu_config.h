@@ -18,7 +18,7 @@
 #define GDFU_MAX_RETRIES 5u
 #define GDFU_FINISH_ACK_WINDOW_MS 12000u
 #define GDFU_FINISH_ACK_TIMEOUT_MS 2000u // proxy: per FINISH attempt
-#define GDFU_DEFAULT_TX_POWER_DBM 10u
+#define GDFU_DEFAULT_TX_POWER_DBM 22u
 #define GDFU_MIN_TX_POWER_DBM 10u
 #define GDFU_MAX_TX_POWER_DBM 22u
 
@@ -38,8 +38,11 @@ typedef enum
   GDFU_PROFILE_915 = GDFU_PROFILE_ID_915,
 } gdfu_profile_id_t;
 
+// Profile the Companion Bootloader starts on, and the repeater default when GDFU_PROFILE is unset.
+#define GDFU_DEFAULT_PROFILE GDFU_PROFILE_ID_868
+
 #ifndef GDFU_PROFILE
-#define GDFU_PROFILE GDFU_PROFILE_ID_433
+#define GDFU_PROFILE GDFU_DEFAULT_PROFILE
 #endif
 
 #define GDFU_RX_BANDWIDTH_433_HZ 187200u

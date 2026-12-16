@@ -64,7 +64,7 @@ BOOTLOADER_VERSION := $(if $(filter gdfu-%,$(BUILD_VERSION)),$(BUILD_VERSION),gd
 endif
 
 # compiled file name
-GDFU_PROFILE ?= 1
+GDFU_PROFILE ?= 2
 GDFU_FREQUENCY = $(word $(GDFU_PROFILE),433 868 915)
 ifeq ($(GFSK_DFU_COMPANION),1)
 # The proxy selects its profile at runtime: one image per board.

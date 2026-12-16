@@ -2,6 +2,12 @@
 
 All notable changes to this project are documented in this file. Format inspired by [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Release versions use `YYYY.M.K` (candidates `YYYY.M.K-rcN`) and are maintained manually in `VERSION`.
 
+## [2026.12.3-22dBm] - 2026-12-16
+
+### Changed
+
+- 22dBm variant of 2026.12.3: the radio transmits at 22 dBm by default instead of 10 dBm, and the default profile is 864.1 MHz instead of 433 MHz. Only repeater images for the 868 band (`<board>_repeater-2026.12.3-22dBm_868`) are published; there are no 433/915 MHz or Companion Bootloader images.
+
 ## [2026.12.3] - 2026-12-13
 
 ### Changed

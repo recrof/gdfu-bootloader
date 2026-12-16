@@ -36,14 +36,14 @@
 #endif
 #endif //BANNER_TEXT
 
-// Radio profile label, white on the black strip under the bottom bar (GFSK builds only). Default matches gdfu_config.h (433).
+// Radio profile label, white on the black strip under the bottom bar (GFSK builds only). Default matches gdfu_config.h (864.1).
 #if defined(GFSK_DFU_REPEATER) && (GFSK_DFU_REPEATER == 1)
-#if defined(GDFU_PROFILE) && (GDFU_PROFILE == 2)
-#define PROFILE_TEXT "864.1 MHz"
+#if defined(GDFU_PROFILE) && (GDFU_PROFILE == 1)
+#define PROFILE_TEXT "433 MHz"
 #elif defined(GDFU_PROFILE) && (GDFU_PROFILE == 3)
 #define PROFILE_TEXT "915 MHz"
 #else
-#define PROFILE_TEXT "433 MHz"
+#define PROFILE_TEXT "864.1 MHz"
 #endif
 // Black strip below bar3 (panel rows not covered by the bars); profile centered in it, white.
 #define GFSK_STRIP_Y (SCREEN_BAR3_Y + SCREEN_BAR3_H)
