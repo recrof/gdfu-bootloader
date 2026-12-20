@@ -60,4 +60,20 @@
 #define UF2_BOARD_ID      "nRF52840-TEcho-v1"
 #define UF2_INDEX_URL     "https://lilygo.cc/products/t-echo-lilygo"
 
+//--------------------------------------------------------------------+
+// Radio (SX1262) GFSK DFU configuration, pins from the MeshCore variant, not hardware-validated
+// DIO2 RF switch, DIO3 TCXO 1.8 V; P0.12 3V3 rail, P0.21 TCXO supply
+//--------------------------------------------------------------------+
+#define SX1262_SPI_INSTANCE   2
+#define SX1262_CS_PIN         _PINNUM(0, 24)
+#define SX1262_RESET_PIN      _PINNUM(0, 25)
+#define SX1262_BUSY_PIN       _PINNUM(0, 17)
+#define SX1262_DIO1_PIN       _PINNUM(0, 20)
+#define SX1262_SCK_PIN        _PINNUM(0, 19)
+#define SX1262_MOSI_PIN       _PINNUM(0, 22)
+#define SX1262_MISO_PIN       _PINNUM(0, 23)
+#define SX1262_POWER_EN_PIN   _PINNUM(1, 5)
+#define SX1262_RAIL_EN_PIN    _PINNUM(0, 12)
+#define SX1262_TCXO_EN_PIN    _PINNUM(0, 21)
+
 #endif // _LILYGO_TECHO_H

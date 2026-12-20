@@ -6,6 +6,7 @@ All notable changes to this project are documented in this file. Format inspired
 
 ### Added
 
+- Companion Bootloader images for the Seeed XIAO nRF52840, Faketec (Pro Micro nRF52840), RAK4631, RAK WisMesh Tag, Elecrow ThinkNode M1, Heltec MeshNode T1 and LilyGo T-Echo. They are build-tested only. The XIAO and RAK4631 have no button the bootloader can read, so start the Companion Bootloader from the firmware (MeshCore `start ota`).
 - Fast link for GFSK updates. The repeater announces it in its beacon, and a proxy that supports it turns it on for the session. Both radios then keep their TCXO running, so a reply goes out 3 ms after a frame instead of about 8 ms, and the proxy sends data in bursts of 4 frames with one ACK. A 424 KB application streams in about 61 s instead of 100 s. The Companion Bootloader and the ESP32 proxy with an SX1262 support it. With an older proxy or bootloader on either end, the update uses the old link.
 
 ### Changed

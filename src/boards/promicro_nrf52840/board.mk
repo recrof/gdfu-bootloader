@@ -9,3 +9,6 @@ endif
 ifeq ($(GFSK_DFU_COMPANION),1)
 CFLAGS += -DGFSK_DFU_COMPANION=1
 endif
+
+# Ships a Companion Bootloader image (promicro_nrf52840_companion-<version>) in CI releases.
+GDFU_PROXY_BOARD = 1

@@ -84,7 +84,17 @@ proxy_boards = sorted(
     for mk in (root / "src/boards").glob("*/board.mk")
     if re.search(r"^\s*GDFU_PROXY_BOARD\s*=\s*1\s*$", mk.read_text(), re.M)
 )
-assert proxy_boards == ["heltec_t114", "wio_tracker_l1"], proxy_boards
+assert proxy_boards == [
+    "heltec_t1",
+    "heltec_t114",
+    "lilygo_techo",
+    "promicro_nrf52840",
+    "thinknode_m1",
+    "wio_tracker_l1",
+    "wiscore_rak4631_board",
+    "wismesh_tag",
+    "xiao_nrf52840_ble",
+], proxy_boards
 assert 'if grep -qxE' in workflow and 'GDFU_PROXY_BOARD' in workflow, "build job must detect proxy boards"
 assert 'pargs=("BOARD=$BOARD" "GFSK_DFU_COMPANION=1")' in workflow
 assert "GFSK_DFU_COMPANION=1" in (root / "tools/build_all.py").read_text()
