@@ -114,6 +114,21 @@ int gdfu_port_init(void)
 {
   if (!s_spi_inited)
   {
+    /* Optional rails some boards gate on a GPIO (T-Echo, ThinkNode M1): the 3V3 peripheral
+     * rail and the TCXO supply. Both go up before the SX1262 power switch. */
+#ifdef SX1262_RAIL_EN_PIN
+    nrf_gpio_cfg_output(SX1262_RAIL_EN_PIN);
+    nrf_gpio_pin_set(SX1262_RAIL_EN_PIN);
+#endif
+#ifdef SX1262_TCXO_EN_PIN
+    nrf_gpio_cfg_output(SX1262_TCXO_EN_PIN);
+    nrf_gpio_pin_set(SX1262_TCXO_EN_PIN);
+#endif
+#if defined(SX1262_RAIL_EN_PIN) || defined(SX1262_TCXO_EN_PIN)
+#ifndef SX1262_POWER_EN_PIN
+    nrf_delay_ms(10);
+#endif
+#endif
 #ifdef SX1262_POWER_EN_PIN
     nrf_gpio_cfg_output(SX1262_POWER_EN_PIN);
     nrf_gpio_pin_set(SX1262_POWER_EN_PIN);

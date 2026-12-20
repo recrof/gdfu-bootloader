@@ -65,4 +65,18 @@
 #define UF2_BOARD_ID          "WisMesh-Tag"
 #define UF2_INDEX_URL         "https://store.rakwireless.com/products/wismesh-tag-meshtastic-gps-lora-tracker-ip66"
 
+//--------------------------------------------------------------------+
+// Radio (SX1262) GFSK DFU configuration, pins from the MeshCore variant, not hardware-validated
+// RAK4630 module, same wiring as the RAK4631: DIO2 RF switch, DIO3 TCXO 1.8 V
+//--------------------------------------------------------------------+
+#define SX1262_SPI_INSTANCE   2
+#define SX1262_CS_PIN         _PINNUM(1, 10)
+#define SX1262_RESET_PIN      _PINNUM(1, 6)
+#define SX1262_BUSY_PIN       _PINNUM(1, 14)
+#define SX1262_DIO1_PIN       _PINNUM(1, 15)
+#define SX1262_SCK_PIN        _PINNUM(1, 11)
+#define SX1262_MOSI_PIN       _PINNUM(1, 12)
+#define SX1262_MISO_PIN       _PINNUM(1, 13)
+#define SX1262_POWER_EN_PIN   _PINNUM(1, 5)
+
 #endif // _WISMESH_TAG_H
