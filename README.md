@@ -38,8 +38,15 @@ Boards that run the Companion Bootloader:
 | --- | --- | --- | --- |
 | Heltec T114 | SX1262 | `heltec_t114_companion-<version>` | Hardware-validated |
 | Seeed Wio Tracker L1 | SX1262 | `wio_tracker_l1_companion-<version>` | Build-tested |
+| Seeed XIAO nRF52840 (Wio-SX1262) | SX1262 | `xiao_nrf52840_ble_companion-<version>` | Build-tested, app-started only |
+| Faketec / Pro Micro nRF52840 | SX1262 | `promicro_nrf52840_companion-<version>` | Build-tested |
+| RAK WisBlock RAK4631 | SX1262 | `wiscore_rak4631_board_companion-<version>` | Build-tested, app-started only |
+| RAK WisMesh Tag | SX1262 | `wismesh_tag_companion-<version>` | Build-tested |
+| Elecrow ThinkNode M1 | SX1262 | `thinknode_m1_companion-<version>` | Build-tested |
+| Heltec MeshNode T1 | SX1262 | `heltec_t1_companion-<version>` | Build-tested |
+| LilyGo T-Echo | SX1262 | `lilygo_techo_companion-<version>` | Build-tested |
 
-One image covers the 433, 868 and 915 MHz profiles, but the board's antenna and RF front end decide which bands actually work.
+One image covers the 433, 868 and 915 MHz profiles, but the board's antenna and RF front end decide which bands actually work. Boards marked app-started only have no user button the bootloader can read: start the Companion Bootloader from the firmware instead (MeshCore `start ota`).
 
 ## About this module
 
@@ -61,7 +68,7 @@ It is a fork of [OTAFIX](https://github.com/oltaco/Adafruit_nRF52_Bootloader_OTA
 - Build-tested with GFSK: `promicro_nrf52840`, `wiscore_rak4631_board`, `wiscore_rak3401`, `sensecap_solar_p1`, `xiao_nrf52840_ble`, `xiao_nrf52840_ble_sense`.
 - Other boards build stock BLE/USB DFU with `GFSK_DFU_REPEATER=0`; see [board definitions](src/boards/).
 
-GFSK requires an SX1262 connected using the board's `SX1262_*` pin definitions. Optional `SX1262_RXEN_PIN` and `SX1262_POWER_EN_PIN` support board-specific radio front ends. A successful build does not confirm that the board has a radio or that DFU works on the hardware.
+GFSK requires an SX1262 connected using the board's `SX1262_*` pin definitions. Optional `SX1262_RXEN_PIN`, `SX1262_POWER_EN_PIN`, `SX1262_RAIL_EN_PIN` (3V3 peripheral rail) and `SX1262_TCXO_EN_PIN` (TCXO supply) support board-specific radio front ends. A successful build does not confirm that the board has a radio or that DFU works on the hardware.
 
 #### Radio profiles
 
@@ -76,6 +83,23 @@ All profiles use GFSK at 80 kbps, 28 kHz deviation, 187.2 kHz RX bandwidth, and 
 ```bash
 make BOARD=heltec_t114 GFSK_DFU_REPEATER=1 GDFU_PROFILE=2 all
 ```
+
+A repeater keeps that band for life. The radio code refuses any other profile at runtime, so nothing a proxy sends can retune it; only a new bootloader image changes the band. The same code keeps TX power between 10 and 22 dBm, and a session that asks for less is refused. The Companion Bootloader is the exception: it follows the profile and power the app selects.
+
+### Updating an installed bootloader
+
+Each release ships two DFU packages per board and band. Which one to use depends on how you reach the board.
+
+| Path | Package | Firmware afterwards |
+| --- | --- | --- |
+| Radio, through a GDFU proxy and the app | `<board>_repeater-<version>_<band>_s140_6.1.1.zip` | Erased. Reflash it over USB or SWD. |
+| USB serial DFU (`adafruit-nrfutil dfu serial`, meshcore.pt flasher) | `<board>_repeater-<version>_<band>_nosd.zip` | Kept, with its settings, when it leaves room below `0xD0000`. |
+
+The radio path accepts the SoftDevice package only. A `_nosd.zip` sent over radio is refused with NACK 8 before the target erases anything, because the radio transport validates at bank 0 while USB stages the bootloader after the firmware. Bootloaders 2026.12.2 and 2026.12.3 accepted it and failed at the end with NACK 15 instead.
+
+The app reads the board and band marker from the package and warns before flashing one built for another board or band; you can force it. After a radio update the app listens for the new bootloader's beacon to confirm the reboot. A bootloader forced onto another band or board cannot be heard on the old one and is reported as unverified.
+
+For USB, put the board in serial DFU mode (double-press reset, or let the firmware set the `GPREGRET` magic) and flash with `adafruit-nrfutil dfu serial -pkg <file>_nosd.zip -p /dev/ttyACM0 -b 115200 --singlebank`. The `update-<version>_nosd.uf2` file also works from the mounted drive but erases the firmware.
 
 ### Documentation
 
@@ -134,8 +158,8 @@ SWD also supports `FLASHER=pyocd`. A blank target needs an initial SWD installat
 Run host-side protocol and session tests without target hardware:
 
 ```bash
-cc -Isrc/radio tests/test_gdfu_frame.c src/radio/gdfu_frame.c -o /tmp/gdfu-frame-test && /tmp/gdfu-frame-test
-cc -Isrc/radio tests/test_gdfu_state.c src/radio/gdfu_state.c -o /tmp/gdfu-state-test && /tmp/gdfu-state-test
+cc -Isrc/radio -Itests tests/test_gdfu_frame.c src/radio/gdfu_frame.c -o /tmp/gdfu-frame-test && /tmp/gdfu-frame-test
+cc -Isrc/radio tests/test_gdfu_state.c src/radio/gdfu_state.c src/radio/gdfu_radio_profile.c -o /tmp/gdfu-state-test && /tmp/gdfu-state-test
 python3 -m unittest discover -s tests -p 'test_*.py'
 ```
 

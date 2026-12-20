@@ -3,6 +3,8 @@ import subprocess
 import tempfile
 import unittest
 
+from vectors import c_header
+
 
 class BootloaderStateTests(unittest.TestCase):
     def test_profile_and_session_guards_compile_and_run_on_host(self) -> None:
@@ -46,6 +48,21 @@ class BootloaderStateTests(unittest.TestCase):
             binary = Path(output) / "gdfu-hal-test"
             subprocess.run(
                 ["cc", "-std=c11", "-Wall", "-Wextra", "-Werror", "-I", str(radio), *map(str, sources), "-o", str(binary)],
+                check=True,
+            )
+            subprocess.run([str(binary)], check=True)
+
+    def test_repeater_radio_hal_fixes_band_and_power_floor(self) -> None:
+        """Catches a repeater build accepting another band or a TX power below 10 dBm at runtime."""
+        root = Path(__file__).parents[1]
+        radio = root / "src" / "radio"
+        sources = [root / "tests" / "test_gdfu_radio_fixed_profile.c", radio / "gdfu_radio_hal.c", radio / "gdfu_radio_profile.c"]
+
+        with tempfile.TemporaryDirectory() as output:
+            binary = Path(output) / "gdfu-hal-repeater-test"
+            subprocess.run(
+                ["cc", "-std=c11", "-Wall", "-Wextra", "-Werror", "-DGFSK_DFU_REPEATER=1", "-DGDFU_PROFILE=2",
+                 "-I", str(radio), *map(str, sources), "-o", str(binary)],
                 check=True,
             )
             subprocess.run([str(binary)], check=True)
@@ -102,10 +119,15 @@ class BootloaderStateTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as output:
             binary = Path(output) / "gdfu-frame-test"
             subprocess.run(
-                ["cc", "-std=c11", "-Wall", "-Wextra", "-Werror", "-I", str(include), str(source), str(frame_c), "-o", str(binary)],
+                ["cc", "-std=c11", "-Wall", "-Wextra", "-Werror", "-I", str(include), "-I", str(root / "tests"), str(source), str(frame_c), "-o", str(binary)],
                 check=True,
             )
             subprocess.run([str(binary)], check=True)
+
+    def test_c_vector_header_matches_json_vectors(self) -> None:
+        """Catches tests/gdfu_test_vectors.h going stale after tests/test-vectors.json changes."""
+        header = Path(__file__).with_name("gdfu_test_vectors.h").read_text(encoding="utf-8")
+        self.assertEqual(header, c_header(), "regenerate: python3 tests/vectors.py > tests/gdfu_test_vectors.h")
 
 
 if __name__ == "__main__":

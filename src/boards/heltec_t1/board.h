@@ -119,4 +119,17 @@
 #define UF2_BOARD_ID          "Heltec-T1"
 #define UF2_INDEX_URL         "http://heltec.org/"
 
+//--------------------------------------------------------------------+
+// Radio (SX1262) GFSK DFU configuration, pins from the MeshCore variant, not hardware-validated
+// DIO2 RF switch, DIO3 TCXO 1.8 V; no power-enable or RXEN pin
+//--------------------------------------------------------------------+
+#define SX1262_SPI_INSTANCE   2
+#define SX1262_CS_PIN         _PINNUM(1, 11)
+#define SX1262_RESET_PIN      _PINNUM(0, 2)
+#define SX1262_BUSY_PIN       _PINNUM(0, 29)
+#define SX1262_DIO1_PIN       _PINNUM(0, 31)
+#define SX1262_SCK_PIN        _PINNUM(1, 13)
+#define SX1262_MOSI_PIN       _PINNUM(1, 14)
+#define SX1262_MISO_PIN       _PINNUM(0, 3)
+
 #endif

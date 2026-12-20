@@ -13,7 +13,21 @@
 #define GDFU_BOARD_ID 0u
 #endif
 #define GDFU_SESSION_TIMEOUT_MS 30000u
-#define GDFU_DATA_ACK_TIMEOUT_MS 2000u
+#define GDFU_DATA_ACK_TIMEOUT_MS 2000u // target: receive window per idle tick
+// Proxy, per DATA attempt (transmit and ACK window). A DATA round trip takes
+// under 15 ms, so a lost frame is resent after 100 ms instead of 2 s; 40 total
+// transmissions keep the per-frame retry budget near 5 s.
+#define GDFU_DATA_RETRY_TIMEOUT_MS 100u
+#define GDFU_DATA_MAX_TX 40u
+
+// Fast link (BEACON capability bit 0, agreed in SET_TX_POWER). Both radios keep
+// the TCXO running, a reply goes out GDFU_FAST_TURNAROUND_US after the frame it
+// answers instead of about 8 ms, and the proxy sends up to GDFU_WINDOW_FRAMES
+// DATA frames per ACK. The app keeps 8 chunks unconfirmed, so bursts of 4 let
+// it refill one half of the queue over BLE while the other half is on air.
+#define GDFU_CAP_FAST_LINK 0x01u
+#define GDFU_FAST_TURNAROUND_US 3000u
+#define GDFU_WINDOW_FRAMES 4u
 #define GDFU_CONTROL_TIMEOUT_MS 10000u
 #define GDFU_MAX_RETRIES 5u
 #define GDFU_FINISH_ACK_WINDOW_MS 12000u
@@ -21,6 +35,11 @@
 #define GDFU_DEFAULT_TX_POWER_DBM 22u
 #define GDFU_MIN_TX_POWER_DBM 10u
 #define GDFU_MAX_TX_POWER_DBM 22u
+// Floor and default are a protocol guarantee: SET_TX_POWER and the HAL refuse anything below the
+// floor, and every (re)init returns to the default. Keep the floor at 10 dBm.
+_Static_assert(GDFU_MIN_TX_POWER_DBM == 10u, "GDFU TX power floor is 10 dBm");
+_Static_assert(GDFU_DEFAULT_TX_POWER_DBM >= GDFU_MIN_TX_POWER_DBM && GDFU_DEFAULT_TX_POWER_DBM <= GDFU_MAX_TX_POWER_DBM,
+               "GDFU default TX power must sit inside [min, max]");
 
 // With no START received in this window, a target with a valid app reboots into it.
 #ifndef GDFU_IDLE_TIMEOUT_MS

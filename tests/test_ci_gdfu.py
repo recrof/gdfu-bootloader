@@ -31,6 +31,7 @@ expected = sorted(
     mk.parent.name
     for mk in (root / "src/boards").glob("*/board.mk")
     if re.search(r"^\s*CFLAGS\s*\+=\s*-DGFSK_DFU_REPEATER=1\s*$", mk.read_text(), re.M)
+    or re.search(r"^\s*GDFU_PROXY_BOARD\s*=\s*1\s*$", mk.read_text(), re.M)
 )
 assert boards == expected, (boards, expected)
 assert boards, "no GDFU boards selected"
@@ -72,6 +73,7 @@ assert not decide("master", "2026.11.1-rc2", [])[0]
 assert not decide("feature", "2026.11.1", [])[0]
 assert decide("22dBm", "2026.12.3-22dBm", []) == (True, "2026.12.3-22dBm")
 assert not decide("22dBm", "2026.12.3-22dBm", ["v2026.12.3-22dBm"])[0]
+assert decide("22dBm", "2026.12.4-rc2-22dBm", []) == (True, "2026.12.4-rc2-22dBm")
 assert decide("master", "2026.11.1", ["v2026.11.1"], "workflow_dispatch")[0]
 assert decide("dev", "2026.11.1-rc2", ["v2026.11.1-rc2-abc1234"], "workflow_dispatch")[0]
 assert jobs["build"]["if"] == "github.event_name == 'pull_request' || needs.set-matrix.outputs.publish == 'true'"
@@ -79,7 +81,27 @@ assert jobs["release"]["if"] == "needs.set-matrix.outputs.publish == 'true'"
 assert jobs["release"]["env"]["RELEASE_TAG"] == "v${{ needs.set-matrix.outputs.version }}"
 print(f"PASS: CI selects {len(boards)} GDFU boards and enables GDFU builds")
 
-# 22dBm variant: no Companion Bootloader images.
-assert "GFSK_DFU_COMPANION=1" not in workflow
-assert "_companion-" not in workflow
-print("PASS: 22dBm variant builds repeater images only")
+# Proxy image: one build per opted-in board (GDFU_PROXY_BOARD = 1 in board.mk), no profile loop.
+proxy_boards = sorted(
+    mk.parent.name
+    for mk in (root / "src/boards").glob("*/board.mk")
+    if re.search(r"^\s*GDFU_PROXY_BOARD\s*=\s*1\s*$", mk.read_text(), re.M)
+)
+assert proxy_boards == [
+    "heltec_t1",
+    "heltec_t114",
+    "lilygo_techo",
+    "promicro_nrf52840",
+    "thinknode_m1",
+    "wio_tracker_l1",
+    "wiscore_rak4631_board",
+    "wismesh_tag",
+    "xiao_nrf52840_ble",
+], proxy_boards
+assert 'if grep -qxE' in workflow and 'GDFU_PROXY_BOARD' in workflow, "build job must detect proxy boards"
+assert 'pargs=("BOARD=$BOARD" "GFSK_DFU_COMPANION=1")' in workflow
+assert "GFSK_DFU_COMPANION=1" in (root / "tools/build_all.py").read_text()
+print("PASS: CI builds the proxy image for", proxy_boards)
+for pattern in ("_bin/*_companion-*.zip", "_bin/*_companion-*.hex", "_bin/update-*_companion-*.uf2"):
+    assert pattern in workflow, f"release must publish {pattern}"
+print("PASS: release publishes the proxy image")

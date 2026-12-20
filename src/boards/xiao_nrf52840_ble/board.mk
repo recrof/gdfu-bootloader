@@ -10,3 +10,7 @@ endif
 ifeq ($(GFSK_DFU_COMPANION),1)
 CFLAGS += -DGFSK_DFU_COMPANION=1
 endif
+
+# Ships a Companion Bootloader image (xiao_nrf52840_ble_companion-<version>) in CI releases.
+# No user button: the application (MeshCore `start ota`) starts it.
+GDFU_PROXY_BOARD = 1

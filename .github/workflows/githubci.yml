@@ -46,7 +46,7 @@ jobs:
             if [[ "$GDFU_BUILD_BRANCH" == dev && ! "$base" =~ -rc[0-9]+$ ]]; then
               echo "::notice::$base is not a release candidate (-rc<N>); skipping prerelease."
               publish=false
-            elif [[ "$GDFU_BUILD_BRANCH" != dev && "$base" =~ -rc[0-9]+$ ]]; then
+            elif [[ "$GDFU_BUILD_BRANCH" == master && "$base" =~ -rc[0-9]+$ ]]; then
               echo "::notice::$base is a release candidate; skipping release."
               publish=false
             else
@@ -80,7 +80,7 @@ jobs:
         id: set-matrix
         working-directory: src/boards
         run: |
-          MATRIX_JSON=$(grep -lxE -e '[[:space:]]*CFLAGS[[:space:]]*\+=[[:space:]]*-DGFSK_DFU_REPEATER=1[[:space:]]*' */board.mk | cut -d/ -f1 | sort | jq -R -s -c 'split("\n")[:-1]')
+          MATRIX_JSON=$(grep -lxE -e '[[:space:]]*CFLAGS[[:space:]]*\+=[[:space:]]*-DGFSK_DFU_REPEATER=1[[:space:]]*' -e '[[:space:]]*GDFU_PROXY_BOARD[[:space:]]*=[[:space:]]*1[[:space:]]*' */board.mk | cut -d/ -f1 | sort | jq -R -s -c 'split("\n")[:-1]')
           [[ "$MATRIX_JSON" != '[]' ]]
           echo "matrix=$MATRIX_JSON"
           echo "matrix=$MATRIX_JSON" >> $GITHUB_OUTPUT
@@ -118,11 +118,22 @@ jobs:
         if [[ -n "$RELEASE_VERSION" ]]; then
           args+=("BUILD_VERSION=$RELEASE_VERSION")
         fi
-        # 22dBm variant: repeater images, 864.1 MHz (868) band only; no Companion Bootloader.
-        for profile in 2; do
-          make "${args[@]}" "GDFU_PROFILE=$profile" all
-          make "${args[@]}" "GDFU_PROFILE=$profile" copy-artifact
-        done
+        # 22dBm variant: GFSK target images for the 864.1 MHz (868) band only, unless the board only builds the proxy.
+        if grep -qxE '[[:space:]]*CFLAGS[[:space:]]*\+=[[:space:]]*-DGFSK_DFU_REPEATER=1[[:space:]]*' "src/boards/$BOARD/board.mk"; then
+          for profile in 2; do
+            make "${args[@]}" "GDFU_PROFILE=$profile" all
+            make "${args[@]}" "GDFU_PROFILE=$profile" copy-artifact
+          done
+        fi
+        # Companion Bootloader image: one per board, starts on 864.1 MHz at 22 dBm, profile chosen at runtime by the app.
+        if grep -qxE '[[:space:]]*GDFU_PROXY_BOARD[[:space:]]*=[[:space:]]*1[[:space:]]*' "src/boards/$BOARD/board.mk"; then
+          pargs=("BOARD=$BOARD" "GFSK_DFU_COMPANION=1")
+          if [[ -n "$RELEASE_VERSION" ]]; then
+            pargs+=("BUILD_VERSION=$RELEASE_VERSION")
+          fi
+          make "${pargs[@]}" all
+          make "${pargs[@]}" copy-artifact
+        fi
 
     - uses: actions/upload-artifact@v7
       with:
@@ -198,3 +209,6 @@ jobs:
           _bin/*_repeater-*.zip
           _bin/*_repeater-*.hex
           _bin/update-*_repeater-*.uf2
+          _bin/*_companion-*.zip
+          _bin/*_companion-*.hex
+          _bin/update-*_companion-*.uf2

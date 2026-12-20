@@ -2,6 +2,27 @@
 
 All notable changes to this project are documented in this file. Format inspired by [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Release versions use `YYYY.M.K` (candidates `YYYY.M.K-rcN`) and are maintained manually in `VERSION`.
 
+## [2026.12.4-rc2-22dBm] - 2026-12-20
+
+### 22dBm variant
+
+- 22dBm variant of 2026.12.4-rc2 with more Companion Bootloader boards. The radio transmits at 22 dBm by default instead of 10 dBm, and the default profile is 864.1 MHz instead of 433 MHz; the Companion Bootloader also starts on 864.1 MHz at 22 dBm until the app picks otherwise. Repeater images are published for the 868 band only (`<board>_repeater-2026.12.4-rc2-22dBm_868`), plus one Companion Bootloader image per companion board (`<board>_companion-2026.12.4-rc2-22dBm`).
+
+### Added
+
+- Companion Bootloader images for the Seeed XIAO nRF52840, Faketec (Pro Micro nRF52840), RAK4631, RAK WisMesh Tag, Elecrow ThinkNode M1, Heltec MeshNode T1 and LilyGo T-Echo. They are build-tested only. The XIAO and RAK4631 have no button the bootloader can read, so start the Companion Bootloader from the firmware (MeshCore `start ota`).
+- Fast link for GFSK updates. The repeater announces it in its beacon, and a proxy that supports it turns it on for the session. Both radios then keep their TCXO running, so a reply goes out 3 ms after a frame instead of about 8 ms, and the proxy sends data in bursts of 4 frames with one ACK. A 424 KB application streams in about 61 s instead of 100 s. The Companion Bootloader and the ESP32 proxy with an SX1262 support it. With an older proxy or bootloader on either end, the update uses the old link.
+
+### Changed
+
+- Repeater builds refuse to retune the radio to another band at runtime; the band is fixed when the bootloader is built and only a new bootloader image changes it. The TX power floor of 10 dBm and the 10 dBm default are now asserted at compile time. The Companion Bootloader keeps following the app's profile and power.
+- The target refuses bootloader-only packages (`_nosd.zip`) over radio with NACK 8, before it erases anything. Over radio, use the `_s140` package. It installs the SoftDevice and the bootloader and erases the firmware. `_nosd.zip` remains the USB serial path, and that path keeps the firmware. Bootloaders 2026.12.2 and 2026.12.3 accepted `_nosd.zip` over radio and then rejected it at the end with NACK 15 whenever DFU had installed the firmware.
+- The Companion Bootloader updates targets faster on a lossy link. When a data frame or its ACK is lost, it resends after 100 ms instead of 2 s, and tries up to 40 times (about 5 s) before reporting an error. Works with every released bootloader.
+
+### Fixed
+
+- A USB bootloader-only update no longer writes the staged image over ZephCore's settings. The staging area ends at `0xD0000` instead of `0xD4000`. When the firmware leaves less than one bootloader of free flash below that address, the update erases the firmware, as before.
+
 ## [2026.12.3-22dBm] - 2026-12-16
 
 ### Changed

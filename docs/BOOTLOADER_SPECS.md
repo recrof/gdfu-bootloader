@@ -11,11 +11,11 @@ Implementation boundary of the GFSK DFU bootloader on the target. Wire framing a
 
 ## Companion Bootloader
 
-`GFSK_DFU_COMPANION=1` replaces the target receive path with the proxy sender (`src/proxy/`). Entry rules are the DFU-mode ones below; the DFU button is the intended trigger. The proxy runs from `main.c` (`proxy_run`), never through the DFU engine, so it cannot write the application region. BLE: S140 peripheral named `GDFU 0xCDDEEFF`, where `src/proxy/ble_name.c` writes the last 7 hex digits of advertised address `AA:BB:CC:DD:EE:FF` in uppercase, as the ESP32 proxy does. The status page title shows the same name. It exposes characteristics `0001`–`0032` of `gdfu-proxy/docs/PROTOCOL_BLE.md`, MTU 247; the file group `0040`–`0043` is absent. RF: profile and TX power come from `RADIO_CONFIG`/`TX_POWER` writes (boot: profile 1, 10 dBm, not persisted), rejected with `BUSY` during a session. Timings match the ESP32 proxy (START 15 s, SET_TX_POWER 10 s, DATA 2 s, FINISH 2 s per attempt, five attempts, 200 ms START backoff, 8-chunk queue, 15 s discovery TTL, 1 s discovery republish). Exit is a reset. The image drops the UF2 drive to fit 38 KB; CDC serial DFU remains for double reset and the `0x4E` magic. Host tests: `tests/test_gdfu_proxy.c`, `tests/test_gdfu_proxy_state.c`, `tests/test_gdfu_radio_hal.c`, `tests/test_screen_proxy.c`, `tests/test_ble_name.c`.
+`GFSK_DFU_COMPANION=1` replaces the target receive path with the proxy sender (`src/proxy/`). Entry rules are the DFU-mode ones below; the DFU button is the intended trigger. The proxy runs from `main.c` (`proxy_run`), never through the DFU engine, so it cannot write the application region. BLE: S140 peripheral named `GDFU 0xCDDEEFF`, where `src/proxy/ble_name.c` writes the last 7 hex digits of advertised address `AA:BB:CC:DD:EE:FF` in uppercase, as the ESP32 proxy does. The status page title shows the same name. It exposes characteristics `0001`–`0032` of `gdfu-proxy/docs/PROTOCOL_BLE.md`, MTU 247; the file group `0040`–`0043` is absent. RF: profile and TX power come from `RADIO_CONFIG`/`TX_POWER` writes (boot: profile 1, 10 dBm, not persisted), rejected with `BUSY` during a session. Timings match the ESP32 proxy (START 15 s, SET_TX_POWER 10 s and FINISH 2 s per attempt with five attempts, DATA 100 ms per attempt with 40 attempts, 200 ms START backoff, 8-chunk queue, 15 s discovery TTL, 1 s discovery republish). With a target that announces the fast link it offers it in `SET_TX_POWER` and, once agreed, sends `DATA` in bursts of 4 (`docs/PROTOCOL_DFU_GFSK.md`, Fast link). Exit is a reset. The image drops the UF2 drive to fit 38 KB; CDC serial DFU remains for double reset and the `0x4E` magic. Host tests: `tests/test_gdfu_proxy.c`, `tests/test_gdfu_proxy_state.c`, `tests/test_gdfu_radio_hal.c`, `tests/test_screen_proxy.c`, `tests/test_ble_name.c`.
 
 ## Profile selection
 
-The RF profile is compile-time: `GDFU_PROFILE=1` (433.175 MHz) `GDFU_PROFILE=2` (864.100 MHz) or `GDFU_PROFILE=3` (915.000 MHz). One profile per build; `gdfu_config.h` maps it to `GDFU_FREQUENCY_HZ` and rejects any other value at compile time. A `START` whose header profile differs from the compiled profile is refused. Radio framing for all profiles: [GDFU RF protocol](PROTOCOL_DFU_GFSK.md).
+The RF profile is compile-time: `GDFU_PROFILE=1` (433.175 MHz) `GDFU_PROFILE=2` (864.100 MHz) or `GDFU_PROFILE=3` (915.000 MHz). One profile per build; `gdfu_config.h` maps it to `GDFU_FREQUENCY_HZ` and rejects any other value at compile time. A `START` whose header profile differs from the compiled profile is refused, and in repeater builds the radio HAL itself refuses to tune to another profile (`gdfu_radio_configure`), so no frame and no code path retunes a repeater at runtime; only flashing a bootloader built for another band changes it. TX power has a 10 dBm floor and a 22 dBm ceiling enforced by `SET_TX_POWER` and again by the HAL; every radio (re)init returns to 10 dBm. Both are pinned by `_Static_assert` in `gdfu_config.h` and by `tests/test_gdfu_radio_fixed_profile.c`. Radio framing for all profiles: [GDFU RF protocol](PROTOCOL_DFU_GFSK.md).
 
 ## Entry into GFSK DFU
 
@@ -27,13 +27,13 @@ If no `START` arrives within 10 minutes of entering GFSK DFU and the application
 
 ## Radio ownership
 
-The bootloader owns the SX1262 over SPI (pins in each board's `board.h`, e.g. `src/boards/heltec_t114/board.h`). Default TX power is 10 dBm; a session-bound `SET_TX_POWER` (10–22 dBm) overrides it for one session, and every recovery reapplies the compiled 10 dBm default. Regulatory compliance for either frequency is the deployer's responsibility.
+The bootloader owns the SX1262 over SPI (pins in each board's `board.h`, e.g. `src/boards/heltec_t114/board.h`). Default TX power is 10 dBm; a session-bound `SET_TX_POWER` (10–22 dBm) overrides it for one session, and every recovery reapplies the compiled 10 dBm default. Regulatory compliance for either frequency is the deployer's responsibility. The radio keeps its TCXO running outside sleep, and the target announces the fast link in its beacon; a proxy that agrees to it gets faster replies and may send `DATA` in bursts (`docs/PROTOCOL_DFU_GFSK.md`, Fast link).
 
 ## START acceptance and flash protection
 
 Two checks bound every session:
 
-1. Transport check (`dfu_transport_radio.c`): the update mode must be `0x04` (application) or a non-zero mix of `0x01` (SoftDevice) and `0x02` (bootloader). Each declared size must be non-zero exactly when its mode bit is set, the application size must be zero in SoftDevice/bootloader mode, and each size is bounded (`DFU_IMAGE_MAX_SIZE_FULL`, bootloader `DFU_BL_IMAGE_MAX_SIZE`).
+1. Transport check (`dfu_transport_radio.c`): the update mode must be `0x04` (application), `0x01` (SoftDevice) or `0x03` (SoftDevice and bootloader). The transport refuses `0x02` alone (bootloader-only, the `_nosd` package), because USB stages that image after the application while the radio transport validates at bank 0. Each declared size must be non-zero exactly when its mode bit is set, the application size must be zero in SoftDevice/bootloader mode, and each size is bounded (`DFU_IMAGE_MAX_SIZE_FULL`, bootloader `DFU_BL_IMAGE_MAX_SIZE`).
 2. DFU-core check (`dfu_single_bank.c`): image sizes must be word-aligned, and the total image size must not exceed `DFU_IMAGE_MAX_SIZE_FULL = (0xF4000 − 0x26000) − 0xA000 = 0xC4000` bytes (s140 6.1.1; the start follows the installed SoftDevice) (application region minus the 40 KiB application-data reserve).
 
 Violations answer `NACK` 8 before anything is erased.
@@ -64,7 +64,7 @@ Application start is `CODE_REGION_1_START`, i.e. the installed SoftDevice end re
 | `0x000FE000–0x000FF000` | MBR parameters |
 | `0x000FF000–0x00100000` | Bootloader settings |
 
-Session timeouts mirror the RF contract: 30-second active-session timeout (fifteen 2 s idle windows), `DATA` ACK 2 s, control frames 10 s, `START` ACK covered by the proxy's 15 s window.
+Session timeouts mirror the RF contract: 30-second active-session timeout (fifteen 2 s idle windows), `DATA` receive window 2 s (the proxy resends a lost `DATA` after 100 ms), control frames 10 s, `START` ACK covered by the proxy's 15 s window.
 
 ## Build commands and artifacts
 
@@ -88,4 +88,4 @@ Needs `gcc-arm-none-eabi`. Outputs under `_build/build-heltec_t114-profile<N>/`:
 - `src/radio/`: `dfu_transport_radio.c` (GDFU transport), `gdfu_frame.c` (codec), `gdfu_state.c` (session rules), `gdfu_radio_hal.c` (SX1262 SPI driver), `gdfu_config.h` (profile and timing constants).
 - `lib/sdk11/components/libraries/bootloader_dfu/`: SDK11 DFU core — `dfu_single_bank.c` (size checks, up-front erase), `dfu_types.h` (region constants).
 - `src/dfu_init.c`: init-packet validation and CRC16 postvalidation.
-- Host tests (`python3 -m unittest discover -s tests -p 'test_*.py'`): `test_protocol.py` and `test_fault_injection.py` (reference codec in `tests/protocol.py` against `tests/test-vectors.json`), `test_bootloader_state.py` (profile/session guards, C codec against the canonical vector), `test_bootloader_make.py`, `test_radio_source.py`, `test_protocol_coverage.py`. C unit tests: `tests/*.c`.
+- Host tests (`python3 -m unittest discover -s tests -p 'test_*.py'`): `test_protocol.py` and `test_fault_injection.py` (reference codec in `tests/protocol.py` against `tests/test-vectors.json`), `test_bootloader_state.py` (profile/session guards, C codec against the canonical vectors through the generated `tests/gdfu_test_vectors.h`), `test_bootloader_make.py`, `test_radio_source.py`, `test_protocol_coverage.py`. C unit tests: `tests/*.c`.
