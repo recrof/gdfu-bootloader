@@ -70,6 +70,7 @@
 #if defined(GFSK_DFU_COMPANION) && (GFSK_DFU_COMPANION == 1)
 #include "ble_proxy.h"
 #include "gdfu_proxy.h"
+#include "gdfu_radio_hal.h"
 #include "nrf_wdt.h"
 extern uint32_t board_millis(void);
 #endif
@@ -161,6 +162,13 @@ bool is_ota(void) {
 }
 
 static void check_dfu_mode(void);
+
+// Boards with no user button (BOARD_NO_DFU_BUTTON) never treat a pin as a DFU request.
+#ifdef BOARD_NO_DFU_BUTTON
+#define dfu_button_pressed(pin) false
+#else
+#define dfu_button_pressed(pin) button_pressed(pin)
+#endif
 #if !defined(GFSK_DFU_REPEATER) || (GFSK_DFU_REPEATER != 1)
 static uint32_t ble_stack_init(void);
 #endif
@@ -274,10 +282,10 @@ static void check_dfu_mode(void) {
 
   /*------------- Determine DFU mode (Serial, OTA, FRESET or normal) -------------*/
   // DFU button pressed
-  dfu_start = dfu_start || button_pressed(BUTTON_DFU);
+  dfu_start = dfu_start || dfu_button_pressed(BUTTON_DFU);
 
   // DFU + FRESET are pressed --> OTA
-  _ota_dfu = _ota_dfu || (button_pressed(BUTTON_DFU) && button_pressed(BUTTON_FRESET));
+  _ota_dfu = _ota_dfu || (dfu_button_pressed(BUTTON_DFU) && dfu_button_pressed(BUTTON_FRESET));
 
   bool const valid_app = bootloader_app_is_valid();
   bool const just_start_app = valid_app && !dfu_start && (*dbl_reset_mem) == DFU_DBL_RESET_APP;
@@ -491,6 +499,22 @@ uint64_t gdfu_proxy_random_u64(void) {
   return v;
 }
 
+// REBOOT_TO_APP: wait this long before disconnecting, and reset no later than the timeout.
+#define PROXY_REBOOT_DISCONNECT_MS 100u
+#define PROXY_REBOOT_TIMEOUT_MS    1000u
+
+static void proxy_reboot_to_app(void) {
+  gdfu_radio_sleep();
+  #ifdef HAS_DISPLAY
+    board_display_teardown();
+  #endif
+  // DFU_MAGIC_SKIP boots the application even if the DFU button is still held;
+  // with no valid application the bootloader comes back up.
+  sd_power_gpregret_clr(0, 0xFFFFFFFFu);
+  sd_power_gpregret_set(0, DFU_MAGIC_SKIP);
+  sd_nvic_SystemReset();
+}
+
 static void proxy_run(void) {
   #ifdef HAS_DISPLAY
     board_display_init();
@@ -500,6 +524,8 @@ static void proxy_run(void) {
   ble_proxy_init();
 
   bool was_connected = false;
+  bool reboot_timed = false; // reboot_at holds board_millis() of the REBOOT_TO_APP request
+  uint32_t reboot_at = 0;
   for (;;) {
     // Feed the watchdog in case the application enabled it.
     if (nrf_wdt_started(NRF_WDT)) {
@@ -508,6 +534,21 @@ static void proxy_run(void) {
     app_sched_execute(); // SD events → ble_evt_dispatch
     gdfu_proxy_poll(board_millis());
     ble_proxy_poll();
+
+    if (gdfu_proxy_reboot_requested()) {
+      uint32_t const now = board_millis();
+      if (!reboot_timed) {
+        // Give the SoftDevice a moment to send the write response, then close the link.
+        reboot_timed = true;
+        reboot_at = now;
+      } else if (now - reboot_at >= PROXY_REBOOT_DISCONNECT_MS && ble_proxy_connected()) {
+        ble_proxy_disconnect();
+      }
+      if (now - reboot_at >= PROXY_REBOOT_TIMEOUT_MS ||
+          (now - reboot_at >= PROXY_REBOOT_DISCONNECT_MS && !ble_proxy_connected())) {
+        proxy_reboot_to_app();
+      }
+    }
 
     bool const connected = ble_proxy_connected();
     if (connected != was_connected) {
