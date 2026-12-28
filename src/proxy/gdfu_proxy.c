@@ -22,6 +22,7 @@
 #define START_ACK_TIMEOUT_MS 15000u
 #define START_RETRY_BACKOFF_MS 200u
 #define DISCOVERY_REPUBLISH_MS 1000u
+#define RX_FAILS_BEFORE_REINIT 50u // same as the ESP32 proxy
 
 typedef enum { OP_NONE = 0, OP_CONTROL, OP_DATA } op_kind_t;
 typedef enum { STAGE_TX = 0, STAGE_ACK, STAGE_RETRY } op_stage_t;
@@ -38,6 +39,7 @@ static uint8_t s_profile = GDFU_PROFILE_ID_433;
 static uint8_t s_tx_power = GDFU_DEFAULT_TX_POWER_DBM;
 static bool s_radio_ready;
 static bool s_rx_active;
+static uint8_t s_rx_fails; // consecutive failed receiver starts while idle
 static uint32_t s_now;
 
 // BLE-side counters and queue.
@@ -51,6 +53,7 @@ static bool s_power_synced;
 
 // Pending BLE command (consumed by poll) and command chain.
 static uint8_t s_pending_cmd;
+static bool s_reboot_requested;
 static uint8_t s_pending_payload[GDFU_MAX_PAYLOAD];
 static uint16_t s_pending_len;
 static cmd_state_t s_cmd = CMD_NONE;
@@ -153,6 +156,7 @@ static bool op_arm(void)
   size_t frame_len = 0;
   if (!gdfu_frame_encode(&tx, s_op_frame, sizeof(s_op_frame), &frame_len)) return false;
   if (gdfu_radio_tx_start_ex(s_op_frame, frame_len, s_fast) != GDFU_RADIO_DONE) return false;
+  gdfu_proxy_note_sent(&s_state, s_op_seq);
   s_op_stage = STAGE_TX;
   s_op_deadline = s_now + s_op_timeout_ms;
   return true;
@@ -165,7 +169,10 @@ static bool send_frame(uint8_t type, const uint8_t *payload, uint16_t length, ui
   s_op_type = type;
   s_op_len = (payload != NULL) ? length : 0;
   if (s_op_len) memcpy(s_op_payload, payload, s_op_len);
-  s_op_seq = s_state.next_sequence;
+  // The target echoes the sequence in its reply, and a cancelled DATA/START
+  // frame's reply can still arrive: ABORT takes a sequence no frame of this
+  // session used, so only the ABORT's own ACK or NACK can complete it.
+  s_op_seq = type == GDFU_PKT_ABORT ? gdfu_proxy_abort_sequence(&s_state) : s_state.next_sequence;
   s_op_offset = s_state.confirmed_offset;
   s_op_flags = 0;
   s_ack_caps = 0;
@@ -269,10 +276,19 @@ static void op_fail_attempt(void)
   op_finish(false);
 }
 
+// ABORT requested over BLE: retried, since the first frame can be lost while
+// the target is busy with a DATA frame or sending its ACK. The whole budget
+// stays under the app's 5 s wait for IDLE. A retry that reaches a target which
+// already ended its session gets a session NACK, which also ends the op.
+static bool send_app_abort(void)
+{
+  return send_frame(GDFU_PKT_ABORT, NULL, 0, GDFU_ABORT_ACK_TIMEOUT_MS, GDFU_MAX_RETRIES);
+}
+
 static void abort_session_over_rf(uint8_t error)
 {
   cancel_rf_op(); // keeps target/session ids for the ABORT frame
-  if (send_frame(GDFU_PKT_ABORT, NULL, 0, GDFU_CONTROL_TIMEOUT_MS, 1))
+  if (send_app_abort())
   {
     s_abort_keep_error = error;
     s_cmd = CMD_ABORT_WAIT;
@@ -373,6 +389,20 @@ static void publish_discovery(void)
   ble_proxy_notify(GDFU_CHAR_DISCOVERY);
 }
 
+static void idle_rx_start(void)
+{
+  s_rx_active = gdfu_radio_rx_start() == GDFU_RADIO_DONE;
+  if (s_rx_active)
+  {
+    s_rx_fails = 0;
+  }
+  else if (++s_rx_fails >= RX_FAILS_BEFORE_REINIT)
+  {
+    s_rx_fails = 0;
+    reinit_radio(s_profile);
+  }
+}
+
 static void service_radio(void)
 {
   if (!s_radio_ready) return;
@@ -444,7 +474,7 @@ static void service_radio(void)
   // Idle: listen for beacons.
   if (!s_rx_active)
   {
-    s_rx_active = gdfu_radio_rx_start() == GDFU_RADIO_DONE;
+    idle_rx_start();
     return;
   }
   uint8_t rx_buf[GDFU_MAX_FRAME_SIZE];
@@ -457,11 +487,10 @@ static void service_radio(void)
   gdfu_frame_t bcn;
   if (gdfu_frame_decode(rx_buf, rx_len, &bcn) && bcn.type == GDFU_PKT_BEACON)
   {
-    gdfu_proxy_on_beacon(&s_state, bcn.target_id, bcn.profile, bcn.length > 0u ? bcn.payload[0] : 0u,
-                         bcn.length > 1u ? bcn.payload[1] : 0u, rssi, s_now);
+    gdfu_proxy_on_beacon(&s_state, bcn.target_id, bcn.profile, bcn.payload, bcn.length, rssi, s_now);
     publish_discovery();
   }
-  s_rx_active = gdfu_radio_rx_start() == GDFU_RADIO_DONE; // keep listening
+  idle_rx_start(); // keep listening
 }
 
 // ---- command chain ----------------------------------------------------------
@@ -542,19 +571,10 @@ static void service_command_chain(void)
   uint8_t cmd = s_pending_cmd;
   if (cmd == GDFU_PROXY_CMD_ABORT && s_cmd != CMD_NONE)
   {
+    // Whatever the chain waits for, the target may still hold the session. This
+    // includes a running ABORT: the app's retry sends another one at once.
     s_pending_cmd = 0;
-    bool target_may_hold_session = s_cmd == CMD_START_WAIT || s_cmd == CMD_SETPOWER_WAIT;
-    s_cmd = CMD_NONE;
-    s_done_cmd = 0;
-    if (target_may_hold_session)
-    {
-      abort_session_over_rf(ERROR_NONE);
-    }
-    else
-    {
-      clear_transfer();
-      publish_status(GDFU_PROXY_STATUS_IDLE);
-    }
+    abort_session_over_rf(ERROR_NONE);
     return;
   }
   if (cmd == 0 || s_cmd != CMD_NONE) return;
@@ -602,7 +622,7 @@ static void service_command_chain(void)
     }
     case GDFU_PROXY_CMD_ABORT:
       if (s_state.phase != GDFU_PROXY_IDLE) cancel_rf_op(); // drop an in-flight DATA op so ABORT gets the radio
-      if (s_state.phase != GDFU_PROXY_IDLE && send_frame(GDFU_PKT_ABORT, NULL, 0, GDFU_CONTROL_TIMEOUT_MS, 1))
+      if (s_state.phase != GDFU_PROXY_IDLE && send_app_abort())
       {
         s_cmd = CMD_ABORT_WAIT;
       }
@@ -618,7 +638,8 @@ static void service_command_chain(void)
       publish_status(s_radio_ready ? GDFU_PROXY_STATUS_IDLE : GDFU_PROXY_STATUS_ERROR);
       break;
     case GDFU_PROXY_CMD_FINISH_DFU:
-      if (send_frame(GDFU_PKT_FINISH, NULL, 0, GDFU_FINISH_ACK_TIMEOUT_MS, GDFU_MAX_RETRIES))
+      // Zero flags go out as an empty FINISH, which every bootloader accepts.
+      if (send_frame(GDFU_PKT_FINISH, s_pending_payload, s_pending_payload[0] ? 1u : 0u, GDFU_FINISH_ACK_TIMEOUT_MS, GDFU_MAX_RETRIES))
       {
         s_cmd = CMD_FINISH_WAIT;
       }
@@ -647,6 +668,7 @@ void gdfu_proxy_start(void)
   s_fast = false;
   s_data_tx = 0;
   s_pending_cmd = 0;
+  s_reboot_requested = false;
   s_cmd = CMD_NONE;
   s_abort_on_disconnect = false;
   s_op_kind = OP_NONE;
@@ -661,7 +683,12 @@ void gdfu_proxy_poll(uint32_t now_ms)
 {
   s_now = now_ms;
 
-  if ((uint32_t)(s_now - s_last_discovery_ms) >= DISCOVERY_REPUBLISH_MS) publish_discovery();
+  if ((uint32_t)(s_now - s_last_discovery_ms) >= DISCOVERY_REPUBLISH_MS)
+  {
+    publish_discovery();
+    // No beacon for a second: silence, or a dead radio, which keeps DIO1 low.
+    if (s_rx_active && !gdfu_radio_rx_healthy()) reinit_radio(s_profile);
+  }
 
   if (s_abort_on_disconnect)
   {
@@ -690,16 +717,17 @@ void gdfu_proxy_disconnect(void)
   if (!s_abort_on_disconnect) clear_transfer();
 }
 
+// A pending REBOOT_TO_APP counts as busy: the reset would cut off anything started now.
 static bool radio_config_busy(void)
 {
-  return s_pending_cmd != 0 || s_cmd != CMD_NONE || s_state.phase == GDFU_PROXY_STREAMING;
+  return s_pending_cmd != 0 || s_cmd != CMD_NONE || s_state.phase == GDFU_PROXY_STREAMING || s_reboot_requested;
 }
 
 static void write_command(const uint8_t *data, size_t length)
 {
   if (length == 0) return;
   uint8_t cmd = data[0];
-  if (s_pending_cmd != 0 || (s_cmd != CMD_NONE && cmd != GDFU_PROXY_CMD_ABORT))
+  if (s_pending_cmd != 0 || s_reboot_requested || (s_cmd != CMD_NONE && cmd != GDFU_PROXY_CMD_ABORT))
   {
     publish_status(GDFU_PROXY_STATUS_BUSY);
     return;
@@ -739,9 +767,21 @@ static void write_command(const uint8_t *data, size_t length)
       s_pending_cmd = cmd;
       publish_status(GDFU_PROXY_STATUS_BUSY);
       break;
-    case GDFU_PROXY_CMD_RESET_RADIO:
     case GDFU_PROXY_CMD_FINISH_DFU:
+      s_pending_payload[0] = length > 1 ? data[1] : 0u; // optional flags
       s_pending_cmd = cmd;
+      break;
+    case GDFU_PROXY_CMD_RESET_RADIO:
+      s_pending_cmd = cmd;
+      break;
+    case GDFU_PROXY_CMD_REBOOT_TO_APP:
+      // Only from idle: leaving mid-session would strand the target until its session expires.
+      if (radio_config_busy())
+      {
+        publish_status(GDFU_PROXY_STATUS_BUSY);
+        break;
+      }
+      s_reboot_requested = true;
       break;
     default:
       break;
@@ -820,6 +860,11 @@ static void write_tx_power(const uint8_t *data, size_t length)
   publish_status(GDFU_PROXY_STATUS_ERROR);
 }
 
+bool gdfu_proxy_reboot_requested(void)
+{
+  return s_reboot_requested;
+}
+
 void gdfu_proxy_write(uint16_t characteristic, const uint8_t *data, size_t length)
 {
   switch (characteristic)
@@ -834,7 +879,7 @@ void gdfu_proxy_write(uint16_t characteristic, const uint8_t *data, size_t lengt
 
 static size_t read_discovery(uint8_t *out, size_t cap)
 {
-  uint8_t boards[GDFU_PROXY_DISCOVERY_CAPACITY];
+  uint8_t boards[GDFU_PROXY_DISCOVERY_CAPACITY], caps[GDFU_PROXY_DISCOVERY_CAPACITY];
   uint8_t live = 0;
   if (cap < 1) return 0;
   for (size_t i = 0; i < s_state.beacon_count; ++i)
@@ -842,18 +887,20 @@ static size_t read_discovery(uint8_t *out, size_t cap)
     uint32_t age = s_now - s_state.beacons[i].last_seen_ms;
     if (age > GDFU_PROXY_DISCOVERY_TTL_MS) continue;
     size_t off = 1 + live * 8u;
-    if (off + 8u + (size_t)(live + 1u) > cap) break;
+    if (off + 8u + 2u * (live + 1u) > cap) break;
     put_u32(&out[off], s_state.beacons[i].target_id);
     out[off + 4] = s_state.beacons[i].profile;
     out[off + 5] = (uint8_t) s_state.beacons[i].rssi;
     uint16_t ttl_s = (uint16_t)((GDFU_PROXY_DISCOVERY_TTL_MS - age) / 1000u);
     out[off + 6] = (uint8_t)(ttl_s >> 8);
     out[off + 7] = (uint8_t) ttl_s;
+    caps[live] = s_state.beacons[i].caps;
     boards[live++] = s_state.beacons[i].board;
   }
   out[0] = live;
   memcpy(&out[1 + live * 8u], boards, live);
-  return 1u + live * 9u;
+  memcpy(&out[1 + live * 9u], caps, live); // released apps ignore bytes after the board IDs
+  return 1u + live * 10u;
 }
 
 static uint32_t version_part(const char **p)
@@ -908,6 +955,11 @@ size_t gdfu_proxy_read(uint16_t characteristic, uint8_t *out, size_t cap)
       return 1;
     case GDFU_CHAR_DISCOVERY:
       return read_discovery(out, cap);
+    case GDFU_CHAR_TARGET_AUTH:
+      // Built on each read, so it follows the selection, new beacons and expiry.
+      if (cap < GDFU_TARGET_AUTH_SIZE) return 0;
+      gdfu_proxy_target_auth(&s_state, s_now, out);
+      return GDFU_TARGET_AUTH_SIZE;
     case GDFU_CHAR_STATUS:
       if (cap < GDFU_PROXY_STATUS_LEN) return 0;
       memcpy(out, s_status, GDFU_PROXY_STATUS_LEN);

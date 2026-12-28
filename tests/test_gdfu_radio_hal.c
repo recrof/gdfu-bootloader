@@ -15,6 +15,7 @@
 #define SX_GET_RX_BUFFER_STATUS 0x13
 #define SX_GET_PACKET_STATUS 0x14
 #define SX_READ_BUFFER 0x1E
+#define SX_READ_REGISTER 0x1D
 #define SX_SET_DIO2_AS_RF_SWITCH 0x9D
 #define SX_SET_DIO3_AS_TCXO 0x97
 #define SX_SET_TX_PARAMS 0x8E
@@ -28,6 +29,9 @@ static uint16_t s_irq;
 static uint8_t s_rx_len;
 static uint8_t s_rssi_sync;
 static uint8_t s_payload[255];
+static uint8_t s_status, s_rx_gain; // status byte, RX gain register 0x08AC
+static int s_read_rc;
+static uint8_t s_fail_write; // opcode whose write fails, 0 = none
 
 int gdfu_port_init(void) { return 0; }
 static uint32_t s_us; // fake clock: every read advances it 100 us
@@ -42,19 +46,22 @@ int gdfu_port_cmd_write(const uint8_t *cmd, size_t len)
   assert(s_log_count < 64);
   memcpy(s_log[s_log_count], cmd, len < 8 ? len : 8);
   s_log_len[s_log_count++] = len;
-  return 0;
+  return s_fail_write != 0u && cmd[0] == s_fail_write ? -1 : 0;
 }
 
 int gdfu_port_cmd_read(const uint8_t *wbuf, uint16_t wlen, uint8_t *rbuf, uint16_t rlen)
 {
   (void) wlen;
+  if (s_read_rc != 0) return s_read_rc;
   memset(rbuf, 0, rlen);
+  rbuf[0] = s_status;
   switch (wbuf[0])
   {
     case SX_GET_IRQ_STATUS: rbuf[1] = (uint8_t)(s_irq >> 8); rbuf[2] = (uint8_t) s_irq; break;
     case SX_GET_RX_BUFFER_STATUS: rbuf[1] = s_rx_len; rbuf[2] = 0; break;
     case SX_GET_PACKET_STATUS: rbuf[2] = s_rssi_sync; break;
     case SX_READ_BUFFER: memcpy(&rbuf[1], s_payload, rlen - 1); break;
+    case SX_READ_REGISTER: if (wbuf[1] == 0x08 && wbuf[2] == 0xAC) rbuf[1] = s_rx_gain; break;
     default: break;
   }
   return 0;
@@ -178,23 +185,83 @@ int main(void)
   assert(s_us - rx_done >= GDFU_FAST_TURNAROUND_US);
   assert(s_us - rx_done < GDFU_FAST_TURNAROUND_US + 1000u);
 
-  // Blocking receive leaves RX running after a frame, and the next receive
-  // continues it instead of restarting (which could cut off a frame).
+  // Issue #81: blocking receive restarts RX as soon as it has read a frame, so
+  // the next frame of a burst is detected. The restart is the last command.
   s_dio1 = true;
   reset_log();
   assert(gdfu_radio_recv(buf, sizeof(buf), &len, 10u) == 0);
-  assert(count_cmd(SX_SET_RX) == 1 && count_cmd(SX_SET_STANDBY) == 1);
+  assert(count_cmd(SX_SET_RX) == 2); // start, then restart after the frame
+  assert(s_log[s_log_count - 1][0] == SX_SET_RX);
+  // The next receive continues that RX: a restart at its start could cut off a
+  // frame that is already arriving.
+  s_dio1 = false;
+  s_status = 0xD2; // RX
+  s_rx_gain = 0x96;
   reset_log();
+  assert(gdfu_radio_recv(buf, sizeof(buf), &len, 1u) == -1);
+  assert(s_log_count == 0);
+  // Issue #84: the end of a receive window does not touch the receiver either,
+  // so a frame that arrives across it is read by the next receive.
+  s_dio1 = true;
   assert(gdfu_radio_recv(buf, sizeof(buf), &len, 10u) == 0);
-  assert(count_cmd(SX_SET_RX) == 0 && count_cmd(SX_SET_STANDBY) == 0);
-  // A receive timeout stops RX; the next receive starts it again.
+  assert(len == 5 && memcmp(buf, "GDFU!", 5) == 0);
+  assert(count_cmd(SX_SET_RX) == 1 && s_log[s_log_count - 1][0] == SX_SET_RX); // only after the frame
+  // A radio that stopped (standby), lost its configuration, or does not answer
+  // is found at the end of the window, and the next receive starts it again.
+  static const struct { uint8_t status, gain; int read_rc; } fault[] = {
+    { 0xA2, 0x96, 0 }, { 0xD2, 0x94, 0 }, { 0xD2, 0x96, -1 },
+  };
+  s_dio1 = false;
+  for (size_t i = 0; i < sizeof(fault) / sizeof(fault[0]); ++i)
+  {
+    s_status = fault[i].status;
+    s_rx_gain = fault[i].gain;
+    s_read_rc = fault[i].read_rc;
+    assert(gdfu_radio_recv(buf, sizeof(buf), &len, 1u) == -1);
+    s_status = 0xD2;
+    s_rx_gain = 0x96;
+    s_read_rc = 0;
+    reset_log();
+    assert(gdfu_radio_recv(buf, sizeof(buf), &len, 1u) == -1);
+    assert(count_cmd(SX_SET_RX) == 1);
+    reset_log();
+    assert(gdfu_radio_recv(buf, sizeof(buf), &len, 1u) == -1);
+    assert(s_log_count == 0); // healthy again: it keeps listening
+  }
+  // A restart that fails does not lose the frame; the next receive starts RX.
+  s_dio1 = true;
+  assert(gdfu_radio_recv(buf, sizeof(buf), &len, 10u) == 0);
+  memset(buf, 0, sizeof(buf));
+  s_fail_write = SX_SET_RX;
+  assert(gdfu_radio_recv(buf, sizeof(buf), &len, 10u) == 0);
+  assert(len == 5 && memcmp(buf, "GDFU!", 5) == 0);
+  s_fail_write = 0;
   s_dio1 = false;
   reset_log();
   assert(gdfu_radio_recv(buf, sizeof(buf), &len, 1u) == -1);
-  assert(count_cmd(SX_SET_STANDBY) == 1);
-  reset_log();
-  assert(gdfu_radio_recv(buf, sizeof(buf), &len, 1u) == -1);
   assert(count_cmd(SX_SET_RX) == 1);
+  // Start/poll callers (the proxy) get one frame and a stopped receiver.
+  assert(gdfu_radio_rx_start() == 0);
+  s_dio1 = true;
+  reset_log();
+  assert(gdfu_radio_rx_poll(buf, sizeof(buf), &len, &rssi) == 0);
+  assert(count_cmd(SX_SET_RX) == 0 && count_cmd(SX_SET_STANDBY) == 1);
+
+  // Health check: RX mode (0x5) and the configured gain, read without a write.
+  reset_log();
+  s_status = 0xD2;
+  s_rx_gain = 0x96;
+  assert(gdfu_radio_rx_healthy());
+  s_status = 0xA2; // STBY_RC
+  assert(!gdfu_radio_rx_healthy());
+  s_status = 0xD2;
+  s_rx_gain = 0x94; // reset value: listening, but with the configuration lost
+  assert(!gdfu_radio_rx_healthy());
+  s_rx_gain = 0x96;
+  s_read_rc = -1; // BUSY stuck high
+  assert(!gdfu_radio_rx_healthy());
+  s_read_rc = 0;
+  assert(s_log_count == 0);
 
   // Sleep turns the TCXO off.
   reset_log();

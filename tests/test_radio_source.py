@@ -28,11 +28,19 @@ class RadioSourceTests(unittest.TestCase):
             "gdfu_tx_power_valid(frame.payload[0])",
             "gdfu_radio_set_tx_power(frame.payload[0])",
             "gdfu_radio_set_tx_power(GDFU_DEFAULT_TX_POWER_DBM)",
-            "session_idle_ticks",
+            "last_session_ms",
         ):
             self.assertIn(token, transport)
         self.assertIn("int gdfu_radio_set_tx_power(uint8_t dbm)", hal)
         self.assertIn("SX1262_SET_TX_PARAMS, dbm, 0x04", hal)
+
+    def test_session_keys_are_wiped(self) -> None:
+        """Catches session keys staying in RAM after a session ends or the image is activated."""
+        source = (Path(__file__).parents[1] / "src" / "radio" / "dfu_transport_radio.c").read_text(encoding="utf-8")
+        recover = source[source.index("static void recover_session(void)"):source.index("static void send_beacon(")]
+        self.assertIn("gdfu_auth_wipe(&m_keys);", recover)
+        activated = source[source.index("else if (dfu_image_activate() == NRF_SUCCESS)"):]
+        self.assertLess(activated.index("gdfu_auth_wipe(&m_keys);"), activated.index("finish_ack_window("))
 
     def test_first_data_frame_carries_init_packet(self) -> None:
         """Catches the target expecting image bytes before the init packet."""
@@ -94,15 +102,12 @@ class RadioSourceTests(unittest.TestCase):
         self.assertIn("GFSK_DFU == 1", source)
 
     def test_target_beacons_every_five_seconds_while_advertising(self) -> None:
-        """Advertising receive windows define beacon cadence."""
+        """Advertising receive windows last until the next beacon is due."""
         root = Path(__file__).parents[1] / "src" / "radio"
         config = (root / "gdfu_config.h").read_text(encoding="utf-8")
         transport = (root / "dfu_transport_radio.c").read_text(encoding="utf-8")
         self.assertIn("#define GDFU_BEACON_INTERVAL_MS 5000u", config)
-        self.assertIn(
-            "(m_session.state == GDFU_STATE_ADVERTISING) ? GDFU_BEACON_INTERVAL_MS : GDFU_DATA_ACK_TIMEOUT_MS",
-            transport,
-        )
+        self.assertIn("timeout_ms = GDFU_BEACON_INTERVAL_MS - (now_ms - m_last_beacon_ms);", transport)
 
     def test_gfsk_led_pattern_only_while_advertising(self) -> None:
         root = Path(__file__).parents[1] / "src"
