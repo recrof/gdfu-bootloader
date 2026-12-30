@@ -52,6 +52,30 @@ class BootloaderStateTests(unittest.TestCase):
             )
             subprocess.run([str(binary)], check=True)
 
+    def test_radio_hal_subtracts_external_pa_gain(self) -> None:
+        """Catches a board with an external PA sending the requested power to the chip, so the antenna sees the PA gain on top."""
+        root = Path(__file__).parents[1]
+        radio = root / "src" / "radio"
+        sources = [root / "tests" / "test_gdfu_radio_hal.c", radio / "gdfu_radio_hal.c", radio / "gdfu_radio_profile.c"]
+        self._run_c(sources, "-DSX1262_PA_TX_GAIN_DB=13")
+
+    def test_repeater_build_rejects_unsupported_band(self) -> None:
+        """Catches a repeater image for a band the board cannot use, whose radio would never start."""
+        config = Path(__file__).parents[1] / "src" / "radio" / "gdfu_config.h"
+        for profile, ok in ((1, False), (2, True), (3, True)):
+            with self.subTest(profile=profile):
+                result = subprocess.run(
+                    ["cc", "-std=c11", "-fsyntax-only", "-x", "c", "-DGFSK_DFU_REPEATER=1", "-DGDFU_PROFILE_MIN=2",
+                     f"-DGDFU_PROFILE={profile}", str(config)], capture_output=True, text=True)
+                self.assertEqual(result.returncode == 0, ok, result.stderr)
+
+    def test_lr1110_radio_hal_against_fake_port(self) -> None:
+        """Catches the LR1110 driver drifting from the on-air format or recovery rules of the SX1262 driver."""
+        root = Path(__file__).parents[1]
+        radio = root / "src" / "radio"
+        self._run_c([root / "tests" / "test_gdfu_radio_hal_lr1110.c", radio / "gdfu_radio_hal_lr1110.c",
+                     radio / "gdfu_radio_profile.c"], "-DGDFU_PROFILE_MIN=2")
+
     def test_repeater_radio_hal_fixes_band_and_power_floor(self) -> None:
         """Catches a repeater build accepting another band or a TX power below 10 dBm at runtime."""
         root = Path(__file__).parents[1]
@@ -80,18 +104,34 @@ class BootloaderStateTests(unittest.TestCase):
         sources = [root / "tests" / "test_gdfu_proxy.c", proxy / "gdfu_proxy.c", proxy / "gdfu_proxy_state.c",
                    radio / "gdfu_frame.c", radio / "gdfu_radio_profile.c"]
         self._run_c(sources)
+        self._run_c(sources, "-DGDFU_PROFILE_MIN=2", "-Wno-unused-function")
+
+    def test_target_transport_fast_link_and_recovery(self) -> None:
+        """Catches the target answering mid-burst, losing the confirmed offset on a dropped frame, or hiding a flash error behind a session NACK."""
+        root = Path(__file__).parents[1]
+        radio = root / "src" / "radio"
+        sources = [root / "tests" / "test_dfu_transport_radio.c", radio / "dfu_transport_radio.c", radio / "gdfu_auth.c", radio / "gdfu_state.c",
+                   radio / "gdfu_frame.c", radio / "gdfu_radio_profile.c"]
+        with tempfile.TemporaryDirectory() as output:
+            binary = Path(output) / "transport-test"
+            subprocess.run(
+                ["cc", "-std=c11", "-Wall", "-Wextra", "-Werror", "-fsanitize=address,undefined", "-DGDFU_BOARD_ID=1", "-I", str(radio), "-I", str(root / "tests"),
+                 "-I", str(root / "tests" / "target_stubs"), *map(str, sources), "-o", str(binary)],
+                check=True,
+            )
+            subprocess.run([str(binary)], check=True)
 
     def test_companion_ble_name_uses_the_address_tail(self) -> None:
         """Catches the Companion Bootloader name drifting from the ESP32 proxy and the app."""
         proxy = Path(__file__).parents[1] / "src" / "proxy"
         self._run_c([Path(__file__).parent / "test_ble_name.c", proxy / "ble_name.c"])
 
-    def _run_c(self, sources) -> None:
+    def _run_c(self, sources, *flags: str) -> None:
         root = Path(__file__).parents[1]
         with tempfile.TemporaryDirectory() as output:
             binary = Path(output) / "host-test"
             subprocess.run(
-                ["cc", "-std=c11", "-Wall", "-Wextra", "-Werror", "-I", str(root / "src" / "radio"),
+                ["cc", "-std=c11", "-Wall", "-Wextra", "-Werror", *flags, "-I", str(root / "src" / "radio"),
                  "-I", str(root / "src" / "proxy"), *map(str, sources), "-o", str(binary)],
                 check=True,
             )
@@ -120,6 +160,18 @@ class BootloaderStateTests(unittest.TestCase):
             binary = Path(output) / "gdfu-frame-test"
             subprocess.run(
                 ["cc", "-std=c11", "-Wall", "-Wextra", "-Werror", "-I", str(include), "-I", str(root / "tests"), str(source), str(frame_c), "-o", str(binary)],
+                check=True,
+            )
+            subprocess.run([str(binary)], check=True)
+
+    def test_auth_cryptography_matches_shared_vectors(self) -> None:
+        """Catches CMAC, CTR or key derivation diverging from RFC 4493 and the app's vectors."""
+        root = Path(__file__).parents[1]
+        with tempfile.TemporaryDirectory() as output:
+            binary = Path(output) / "gdfu-auth-test"
+            subprocess.run(
+                ["cc", "-std=c11", "-Wall", "-Wextra", "-Werror", "-fsanitize=address,undefined", "-I", str(root / "src" / "radio"),
+                 "-I", str(root / "tests"), str(root / "tests" / "test_gdfu_auth.c"), str(root / "src" / "radio" / "gdfu_auth.c"), "-o", str(binary)],
                 check=True,
             )
             subprocess.run([str(binary)], check=True)

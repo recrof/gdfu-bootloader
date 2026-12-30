@@ -49,7 +49,9 @@ static bool wait_spi_done(void)
 
 int gdfu_port_cmd_write(const uint8_t *cmd, size_t len)
 {
-  if (wait_busy(10000) != 0)
+  // The USB DFU timeout puts the radio to sleep without a start; the SPI driver
+  // would then wait forever for a transfer that cannot run.
+  if (!s_spi_inited || wait_busy(10000) != 0)
   {
     return -1;
   }
@@ -73,18 +75,26 @@ int gdfu_port_cmd_read(const uint8_t *wbuf, uint16_t wlen, uint8_t *rbuf, uint16
   }
   nrf_gpio_pin_clear(SX1262_CS_PIN);
 
-  s_spi_done = false;
-  nrfx_spim_xfer_desc_t xfer = NRFX_SPIM_XFER_TX(wbuf, wlen);
-  if (nrfx_spim_xfer(&s_spi, &xfer, 0) != NRFX_SUCCESS || !wait_spi_done())
+  if (wlen != 0)
   {
+    s_spi_done = false;
+    nrfx_spim_xfer_desc_t xfer = NRFX_SPIM_XFER_TX(wbuf, wlen);
+    if (nrfx_spim_xfer(&s_spi, &xfer, 0) != NRFX_SUCCESS || !wait_spi_done())
+    {
+      nrf_gpio_pin_set(SX1262_CS_PIN);
+      return -1;
+    }
+#ifdef GDFU_RADIO_LR1110
+    // The LR1110 answers in a second transaction, after BUSY falls.
     nrf_gpio_pin_set(SX1262_CS_PIN);
-    return -1;
-  }
-
-  if (wait_busy(10000) != 0)
-  {
-    nrf_gpio_pin_set(SX1262_CS_PIN);
-    return -1;
+    nrf_delay_us(1); // BUSY rises
+#endif
+    if (wait_busy(10000) != 0)
+    {
+      nrf_gpio_pin_set(SX1262_CS_PIN);
+      return -1;
+    }
+    nrf_gpio_pin_clear(SX1262_CS_PIN);
   }
 
   static uint8_t dummy_tx[4] = {0};
@@ -129,10 +139,25 @@ int gdfu_port_init(void)
     nrf_delay_ms(10);
 #endif
 #endif
+#ifdef SX1262_PA_SUPPLY_EN_PIN
+    // External PA supply: on before the front end, settles in the delay below.
+    nrf_gpio_cfg_output(SX1262_PA_SUPPLY_EN_PIN);
+    nrf_gpio_pin_set(SX1262_PA_SUPPLY_EN_PIN);
+#endif
 #ifdef SX1262_POWER_EN_PIN
     nrf_gpio_cfg_output(SX1262_POWER_EN_PIN);
     nrf_gpio_pin_set(SX1262_POWER_EN_PIN);
+#endif
+#if defined(SX1262_PA_SUPPLY_EN_PIN) || defined(SX1262_POWER_EN_PIN)
     nrf_delay_ms(10);
+#endif
+#ifdef SX1262_PA_CSD_PIN
+    nrf_gpio_cfg_output(SX1262_PA_CSD_PIN);
+    nrf_gpio_pin_set(SX1262_PA_CSD_PIN);
+#endif
+#ifdef SX1262_PA_CTX_PIN
+    nrf_gpio_cfg_output(SX1262_PA_CTX_PIN);
+    nrf_gpio_pin_set(SX1262_PA_CTX_PIN);
 #endif
 #ifdef SX1262_RXEN_PIN
     nrf_gpio_cfg_output(SX1262_RXEN_PIN);
@@ -151,7 +176,11 @@ int gdfu_port_init(void)
       .miso_pin = SX1262_MISO_PIN,
       .ss_pin = NRFX_SPIM_PIN_NOT_USED,
       .irq_priority = 7,
+#ifdef GDFU_RADIO_LR1110
+      .orc = 0x00, // the LR1110 needs NOP bytes while it answers
+#else
       .orc = 0xFF,
+#endif
       .frequency = NRF_SPIM_FREQ_8M,
       .mode = NRF_SPIM_MODE_0,
       .bit_order = NRF_SPIM_BIT_ORDER_MSB_FIRST,

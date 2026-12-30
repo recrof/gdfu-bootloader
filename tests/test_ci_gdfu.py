@@ -40,6 +40,14 @@ for board in boards:
 assert 'args=("BOARD=$BOARD" "GFSK_DFU_REPEATER=1")' in workflow
 assert 'for profile in 2; do' in workflow
 assert '-DGFSK_DFU_REPEATER=1' in workflow
+# Per-board profile range, derived the same way as the workflow and tools/build_all.py.
+def board_profiles(board):
+    text = (root / "src/boards" / board / "board.mk").read_text()
+    match = re.search(r"^\s*CFLAGS\s*\+=\s*-DGDFU_PROFILE_MIN=(\d+)\s*$", text, re.M)
+    return list(range(int(match.group(1)) if match else 1, 4))
+assert board_profiles("heltec_t096") == [2, 3], "T096 front end is 863-928 MHz only: no 433 MHz image"
+assert board_profiles("heltec_t114") == [1, 2, 3]
+assert 'if grep -qxE' in workflow, "proxy-only boards must skip target builds"
 assert 'make "${args[@]}" "GDFU_PROFILE=$profile" all' in workflow
 assert 'make "${args[@]}" "GDFU_PROFILE=$profile" copy-artifact' in workflow
 jobs = yaml.safe_load(workflow)["jobs"]
@@ -92,8 +100,10 @@ assert proxy_boards == [
     "heltec_t114",
     "lilygo_techo",
     "promicro_nrf52840",
+    "t1000_e",
     "thinknode_m1",
     "wio_tracker_l1",
+    "wiscore_rak3401",
     "wiscore_rak4631_board",
     "wismesh_tag",
     "xiao_nrf52840_ble",
