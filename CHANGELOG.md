@@ -2,12 +2,12 @@
 
 All notable changes to this project are documented in this file. Format inspired by [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Release versions use `YYYY.M.K` (candidates `YYYY.M.K-rcN`) and are maintained manually in `VERSION`.
 
-## [2026.12.4-rc5-22dBm] - 2026-12-30
+## [2026.12.4-rc6-22dBm] - 2026-12-31
 
 ### 22dBm variant
 
-- 22dBm variant of 2026.12.4-rc5, plus the later `dev` changes up to 2026-12-30 (T1000-E, T096 and radio link fixes). The radio transmits at 22 dBm by default instead of 10 dBm, and the default profile is 864.1 MHz instead of 433 MHz. Repeater images are published for the 868 band only (`<board>_repeater-2026.12.4-rc5-22dBm_868`), plus one Companion Bootloader image per companion board (`<board>_companion-2026.12.4-rc5-22dBm`), which starts on 864.1 MHz at 22 dBm until the app picks otherwise. Replaces 2026.12.4-rc2-22dBm; the entries below cover everything since 2026.12.3.
-- RAK3401 1W: 22 dBm is the output of the radio chip. This release also switches on the board's power amplifier, which adds gain, so the power at the antenna is higher than 22 dBm. Connect an antenna first and check your local power limit. On the T096, 22 dBm is approximately the power at the antenna.
+- 22dBm variant of 2026.12.4-rc6. The radio transmits at 22 dBm by default instead of 10 dBm, and the default profile is 864.1 MHz instead of 433 MHz. Repeater images are published for the 868 band only (`<board>_repeater-2026.12.4-rc6-22dBm_868`), plus one Companion Bootloader image per companion board (`<board>_companion-2026.12.4-rc6-22dBm`), which starts on 864.1 MHz at 22 dBm until the app picks otherwise. Replaces 2026.12.4-rc5-22dBm; the entries below cover everything since 2026.12.3.
+- RAK3401 1W: 22 dBm is the output of the radio chip. Since 2026.12.4-rc5-22dBm, the bootloader also switches on the board's power amplifier, which adds gain, so the power at the antenna is higher than 22 dBm. Connect an antenna first and check your local power limit. On the T096, 22 dBm is approximately the power at the antenna.
 
 ### Added
 
@@ -32,6 +32,8 @@ All notable changes to this project are documented in this file. Format inspired
 ### Fixed
 
 - All repeater and companion images now carry the GDFU copyright and site. The USB serial interface name shows them on every board, and so does `INFO_UF2.TXT` on repeaters. `INDEX.HTM` on the UF2 drive now opens meshcore.pt. The Wio Tracker L1 screen now shows `kasvoton . meshcore.pt`.
+- BLE updates work again with the stock BLE/USB bootloader. Before, the bootloader crashed at the start of every BLE update and had already erased the first part of the firmware, so the board stayed in BLE update mode. Repeater and Companion Bootloader images are not affected.
+- A fast BLE sender can no longer overrun the stock BLE/USB bootloader as easily. Up to 16 packets can wait for a flash write, and the bootloader writes them in the order they arrive. Before, new packets could overtake older ones after a page erase, and the update could stop with an error or a reset. Repeater and Companion Bootloader images are not affected.
 - The repeater bootloader no longer hangs when USB DFU times out before a transfer starts. Before, the board stayed visible on USB but answered nothing until a hardware reset.
 - RAK3401 1W: the repeater and companion bootloaders now switch on the 5 V supply of the external power amplifier before they use the radio. Before, nothing in the bootloader switched this supply on. They also no longer read the unconnected button pin at reset.
 - Fast link updates could be very slow on some boards, because the repeater missed many frames that follow each other closely. On one Heltec T114 an update of a 445 KB image took more than 10 minutes and now takes less than 2. The repeater needs the new bootloader; a proxy update is not necessary.
@@ -48,6 +50,7 @@ All notable changes to this project are documented in this file. Format inspired
 - After the Companion Bootloader accepts `REBOOT_TO_APP`, it refuses further commands and radio settings with `BUSY` until it resets, so an update cannot start and then be cut off. The reset also keeps its 100 ms write-response delay when the millisecond clock reads zero.
 - A USB bootloader-only update no longer writes the staged image over ZephCore's settings. The staging area ends at `0xD0000` instead of `0xD4000`. When the firmware leaves less than one bootloader of free flash below that address, the update erases the firmware, as before.
 - SX1262 boards now calibrate image rejection for the band they use on the 433 and 868 MHz profiles. Before, 433 MHz used the 868 MHz calibration values, and the 868 MHz calibration range stopped just below the 864.1 MHz profile frequency. A bench test at 433 MHz showed no significant change in reception.
+- The Companion Bootloader no longer freezes while a USB cable is connected. Before, a short drop of the USB power could stop it until a reset: it closed the connection and disappeared from Bluetooth. Seen on the T1000-E.
 
 ## [2026.12.3-22dBm] - 2026-12-16
 
